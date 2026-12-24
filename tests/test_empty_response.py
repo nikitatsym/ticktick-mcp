@@ -77,6 +77,24 @@ class TestEmptyBodyOnJsonPath:
 
 
 class TestNoContentPath:
+    @pytest.mark.parametrize("error", [httpx.ReadTimeout("timeout"), TypeError("bad cleanup")])
+    def test_inbox_probe_cleanup(
+        self, monkeypatch: pytest.MonkeyPatch, error: Exception, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                return httpx.Response(200, json={"id": "task-017", "projectId": "project-942"})
+            assert request.method == "DELETE"
+            raise error
+
+        client = make_client(monkeypatch, handler)
+        if isinstance(error, TypeError):
+            with pytest.raises(TypeError, match="bad cleanup"):
+                client.get_inbox_id()
+        else:
+            assert client.get_inbox_id() == "project-942"
+            assert any("task-017" in message and "project-942" in message for message in caplog.messages)
+
     def test_delete_task_204(self, monkeypatch: pytest.MonkeyPatch) -> None:
         seen: list[str] = []
 

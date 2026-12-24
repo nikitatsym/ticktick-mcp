@@ -99,7 +99,7 @@ class TickTickClient:
         temp_id = temp_task["id"]
         try:
             self.delete_task(self._inbox_id, temp_id)
-        except Exception:  # noqa: BLE001
+        except (TickTickError, httpx.RequestError):
             # no-report: the inbox id is already in hand; a leftover probe task is logged, not worth failing the call
             _log.warning(
                 "inbox probe task %s left behind in project %s",

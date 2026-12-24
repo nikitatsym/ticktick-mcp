@@ -1,6 +1,8 @@
 """Tests for _validate_reminders — covers both the regex (permissive iCal
 duration) and the all-day vs timed shape rule."""
 
+import json
+
 import pytest
 
 from ticktick_mcp.prepare import _validate_reminders
@@ -51,4 +53,4 @@ class TestFormatErrors:
 
     def test_non_string_raises(self) -> None:
         with pytest.raises(TypeError):
-            _validate_reminders([42], is_all_day=True)  # type: ignore[list-item]
+            _validate_reminders(json.loads("[42]"), is_all_day=True)
