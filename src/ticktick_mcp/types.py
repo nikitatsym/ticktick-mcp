@@ -1,14 +1,12 @@
 """TypedDict shapes for TickTick API responses.
 
 Every field is `NotRequired` — TickTick omits fields rather than returning
-null, so the safe stance is "anything could be missing." `NotRequired` comes
-from `typing_extensions` (not `typing`) because we target Python 3.10, where
-the stdlib variant is only available from 3.11+.
+null, so the safe stance is "anything could be missing."
 """
 
 from __future__ import annotations
 
-from typing_extensions import NotRequired, TypedDict
+from typing import NotRequired, TypedDict
 
 
 class ItemDict(TypedDict, total=False):

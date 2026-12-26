@@ -17,7 +17,7 @@ import string
 import types
 import typing
 from collections.abc import Callable
-from typing import Any, TypeAlias, cast
+from typing import Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -39,8 +39,8 @@ from . import tools as _tools_module
 from .client import TickTickError
 from .registry import ROOT, UNSET, Group, OpFn, TaggedFn, Unset
 
-ToolFn: TypeAlias = Callable[..., Any]
-ParamsModel: TypeAlias = type[BaseModel]
+type ToolFn = Callable[..., Any]
+type ParamsModel = type[BaseModel]
 
 mcp = MCPServer("ticktick")
 

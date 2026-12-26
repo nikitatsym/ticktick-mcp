@@ -1,6 +1,6 @@
 """Tests for TickTick date parsing in the today filter."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -16,7 +16,7 @@ class TestParseDate:
 
     def test_ticktick_utc_format(self) -> None:
         assert TickTickClient._parse_date("2026-01-15T09:00:00.000+0000") == datetime(
-            2026, 1, 15, 9, 0, tzinfo=timezone.utc,
+            2026, 1, 15, 9, 0, tzinfo=UTC,
         )
 
     def test_unparseable_date_raises_instead_of_dropping_the_task(self) -> None:

@@ -34,7 +34,7 @@ stdio servers. For Claude Code global config on macOS: `~/.claude.json` →
   "mcpServers": {
     "ticktick": {
       "command": "uvx",
-      "args": ["--refresh", "--extra-index-url", "https://nikitatsym.github.io/ticktick-mcp/simple", "ticktick-mcp"],
+      "args": ["--python", "3.14", "--refresh", "--extra-index-url", "https://nikitatsym.github.io/ticktick-mcp/simple", "ticktick-mcp"],
       "env": {
         "TICKTICK_CLIENT_ID": "YOUR_CLIENT_ID",
         "TICKTICK_CLIENT_SECRET": "YOUR_CLIENT_SECRET",
@@ -45,7 +45,9 @@ stdio servers. For Claude Code global config on macOS: `~/.claude.json` →
 }
 ```
 
-Requires [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Requires [uv](https://docs.astral.sh/uv/getting-started/installation/). Keep
+`--python 3.14`: with an older Python uv installs an old release and does not
+say so.
 
 ### HTTP
 
@@ -164,8 +166,8 @@ python3 dev.py hook    # install the tracked pre-commit hook
 
 `src/` is type-checked under `mypy --strict`. The two intentionally dynamic
 surfaces (`server.py::_build_params_model`, `_coerce_call`) use explicit
-typed escape hatches (`Any`, `Callable[..., Any]`, `cast`, `TypeAlias`); no
-`# type: ignore` is allowed.
+typed escape hatches (`Any`, `Callable[..., Any]`, `cast`); no `# type: ignore`
+is allowed.
 
 ## License
 
