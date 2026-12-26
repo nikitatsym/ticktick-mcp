@@ -148,11 +148,11 @@ window._configEnv = null;
 const INDEX_URL = 'https://nikitatsym.github.io/ticktick-mcp/simple';
 
 function refreshConfig() {
-  const env = window._configEnv || {
+  const env = { ...(window._configEnv || {
     TICKTICK_CLIENT_ID: 'YOUR_CLIENT_ID',
     TICKTICK_CLIENT_SECRET: 'YOUR_CLIENT_SECRET',
     TICKTICK_ACCESS_TOKEN: 'YOUR_ACCESS_TOKEN',
-  };
+  }) };
 
   const briefMax = document.getElementById('optBriefMax').value.trim();
   if (briefMax && briefMax !== '100') {
