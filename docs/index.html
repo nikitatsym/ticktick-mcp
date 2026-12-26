@@ -108,14 +108,17 @@
 
     <div style="margin-top:1rem">
       <label for="optBriefMax" style="display:inline;font-size:.85rem;color:#cbd5e1">Longest summary of a task, in characters:</label>
-      <input id="optBriefMax" type="text" value="100" onchange="refreshConfig()"
+      <input id="optBriefMax" type="number" value="100" min="0" step="1" oninput="refreshConfig()"
         style="width:5rem;display:inline-block;padding:.3rem .5rem;font-size:.85rem;margin-left:.5rem">
       <div class="toggle-hint" style="margin-left:0">New content needs a &lt;brief&gt;summary&lt;/brief&gt;, which lists show. With 0 it needs none.</div>
     </div>
 
-    <pre id="configJson"></pre>
+    <p id="configError" class="error hidden" role="alert">Enter the longest summary as a whole number, or 0.</p>
+    <div id="configResult">
+      <pre id="configJson"></pre>
 
-    <button class="btn btn-outline" id="copyBtn" onclick="copyConfig()">Copy to clipboard</button>
+      <button class="btn btn-outline" id="copyBtn" onclick="copyConfig()">Copy to clipboard</button>
+    </div>
 
     <p class="note">Paste into: <strong>Claude Desktop</strong> &mdash; <code style="color:#a5f3fc">claude_desktop_config.json</code> &bull; <strong>Cursor</strong> &mdash; <code style="color:#a5f3fc">.cursor/mcp.json</code> &bull; <strong>Claude Code</strong> &mdash; <code style="color:#a5f3fc">.claude/settings.json</code> or <code style="color:#a5f3fc">claude mcp add</code>. Global config (macOS): <code style="color:#a5f3fc">~/.claude.json</code> &rarr; <code style="color:#a5f3fc">"mcpServers"</code>.</p>
 
@@ -154,8 +157,12 @@ function refreshConfig() {
     TICKTICK_ACCESS_TOKEN: 'YOUR_ACCESS_TOKEN',
   }) };
 
-  const briefMax = document.getElementById('optBriefMax').value.trim();
-  if (briefMax && briefMax !== '100') {
+  const briefMax = document.getElementById('optBriefMax').value;
+  const valid = /^\d+$/.test(briefMax);
+  document.getElementById('configError').classList.toggle('hidden', valid);
+  document.getElementById('configResult').classList.toggle('hidden', !valid);
+  if (!valid) return;
+  if (Number(briefMax) !== 100) {
     env.MCP_BRIEF_MAX = briefMax;
   }
 
