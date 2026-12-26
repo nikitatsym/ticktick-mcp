@@ -80,7 +80,8 @@ scope, dispatched via `operation` + `params`.
 | `ticktick_delete` | Destructive | `DeleteTask`, `DeleteProject` |
 
 `MoveTask` moves a task between projects as copy+delete (the API has no move);
-the copy gets a new id, returned in the result.
+the copy gets a new id, returned in the result. The original is deleted only if
+`content` and `desc` of the copy are the same; otherwise the error names both tasks.
 
 `GetToday` takes a required `timeZone` - "today" is computed in that zone.
 
@@ -119,9 +120,10 @@ the tag, and `UpdateTask` needs the tag when it changes the content:
 `UpdateTask` replaces the whole content, so to change only the summary, pass the
 rest of the text too.
 
-`MCP_BRIEF_MAX` limits the length of a summary. Lists cut a longer one, which a
-person has written in TickTick. With `0` no content needs a summary, but lists
-still show those that are there, cut to 100 characters.
+`MCP_BRIEF_MAX` limits the length of a summary, counted as one line. Of a longer
+one, which a person has written in TickTick, lists show that many characters and
+`...`. With `0` no content needs a summary, but lists still show those that are
+there, up to 100 characters.
 
 ### Timezone semantics
 

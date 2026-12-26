@@ -75,7 +75,7 @@ def writable() -> Api:
         ("no tag", MISSING),
         ("", MISSING),
         ("<brief> </brief>", MISSING),
-        ("<brief>123456</brief>", "the <brief> has 6 characters, at most 5 are taken"),
+        ("<brief>123456</brief>", "the <brief> has 6 characters, at most 5 are allowed"),
     ],
 )
 def test_content_needs_a_brief_within_the_limit(
