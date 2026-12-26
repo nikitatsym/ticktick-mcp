@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from importlib.metadata import version
 from typing import Annotated, Any, cast
 
+import httpx
 from mcp_plinth import brief_max, with_brief
 from pydantic import Field
 
@@ -64,6 +65,28 @@ def _assert_live(project_id: str, task_id: str) -> None:
             "trashed tasks vanish silently. Refresh ids with "
             "GetProjectWithData or GetToday."
         )
+
+
+def _assert_same_texts(task_id: str, src: TaskDict, created: TaskDict, project_id: str) -> None:
+    """Refuse to go on if the created copy does not hold the texts of task `src`.
+
+    TickTick omits empty fields, so an absent text is an empty one - unless the
+    source has it: then the answer may just not show it, and the copy is read.
+    """
+    def texts(task: TaskDict) -> dict[str, str]:
+        return {"content": task.get("content") or "", "desc": task.get("desc") or ""}
+
+    wanted = texts(src)
+    both = f"copy {created['id']} already created in {project_id}; original {task_id} was NOT deleted"
+    copy = created
+    if any(text and created.get(name) is None for name, text in wanted.items()):
+        try:
+            copy = _get_client().get_task(project_id, created["id"])
+        except (TickTickError, httpx.HTTPError, ValueError) as e:
+            raise ValueError(f"{both}: the copy cannot be read to compare it: {type(e).__name__}: {e}") from e
+    found = texts(copy)
+    if changed := [name for name, text in wanted.items() if found[name] != text]:
+        raise ValueError(f"{both}: {' and '.join(changed)} of the copy differs. Compare the two with GetTask.")
 
 
 # ── Groups ───────────────────────────────────────────────────────────────────
@@ -285,10 +308,11 @@ def move_task(
     The task gets a NEW id, returned in the result. Only fields readable via
     GetTask survive the move: comments, attachments, sort order, repeat
     progress, completed status, and parent/child links are lost. Checklist
-    items survive. The copy is created and verified in the target project
-    before the original is deleted, so a failure cannot lose the task; if
-    deleting the original fails, both copies exist and the error names the
-    new id. The source must be live: moving a trashed task would resurrect it.
+    items survive. The copy is created in the target project, and its content
+    and desc are compared, before the original is deleted, so a failure cannot
+    lose the task. If they differ or cannot be read, or if deleting the original
+    fails, the error names both tasks. The source must be live: moving a trashed
+    task would resurrect it.
     """
     if fromProjectId == toProjectId:
         raise ValueError(
@@ -297,9 +321,9 @@ def move_task(
         )
 
     _assert_live(fromProjectId, taskId)
-    src: dict[str, Any] = dict(_get_client().get_task(fromProjectId, taskId))
+    src = _get_client().get_task(fromProjectId, taskId)
     # Bypass prepare_task: GetTask returns wire-format dates whose offsets _normalize_date rejects.
-    payload = {k: src[k] for k in _TASK_API_FIELDS if src.get(k) is not None}
+    payload = {k: v for k, v in src.items() if k in _TASK_API_FIELDS and v is not None}
     payload["projectId"] = toProjectId
 
     created = _get_client().create_task(payload)
@@ -309,6 +333,7 @@ def move_task(
             f"copy {created.get('id')} landed in project {created.get('projectId')!r} "
             f"instead of {toProjectId!r}; the original {taskId} was NOT deleted."
         )
+    _assert_same_texts(taskId, src, created, toProjectId)
 
     try:
         _get_client().delete_task(fromProjectId, taskId)
@@ -317,6 +342,11 @@ def move_task(
             e.status, e.method, e.path,
             f"copy {created['id']} already created in {toProjectId}; "
             f"original {taskId} was NOT deleted: {e.body}",
+        ) from e
+    except httpx.HTTPError as e:
+        raise ValueError(
+            f"copy {created['id']} already created in {toProjectId}; it is not known whether "
+            f"original {taskId} was deleted: {type(e).__name__}: {e}"
         ) from e
     return dict(created)
 
