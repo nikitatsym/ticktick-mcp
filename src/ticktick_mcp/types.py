@@ -1,7 +1,7 @@
-"""TypedDict shapes for TickTick API responses.
+"""TypedDict shapes for TickTick API responses, and for the list views made from them.
 
-Every field is `NotRequired` — TickTick omits fields rather than returning
-null, so the safe stance is "anything could be missing."
+The fields of a response are `NotRequired` — TickTick omits fields rather than
+returning null, so the safe stance is "anything could be missing."
 """
 
 from __future__ import annotations
@@ -74,4 +74,11 @@ class ProjectDataDict(TypedDict, total=False):
     """`/project/{id}/data` response shape: project + tasks + columns."""
     project: NotRequired[ProjectDict]
     tasks: NotRequired[list[TaskDict]]
+    columns: NotRequired[list[dict[str, object]]]
+
+
+class SlimProjectDataDict(TypedDict, total=False):
+    """`ProjectDataDict` with its tasks as a list view."""
+    project: NotRequired[ProjectDict]
+    tasks: NotRequired[list[SlimTaskDict]]
     columns: NotRequired[list[dict[str, object]]]

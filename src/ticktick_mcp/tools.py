@@ -26,7 +26,13 @@ from .prepare import (
     verify_response,
 )
 from .registry import ROOT, UNSET, Group, op
-from .types import ProjectDataDict, ProjectDict, SlimTaskDict, TaskDict
+from .types import (
+    ProjectDataDict,
+    ProjectDict,
+    SlimProjectDataDict,
+    SlimTaskDict,
+    TaskDict,
+)
 
 # Set per request by a host serving several TickTick instances from one process;
 # unset in the plain single-instance server, which uses the module singleton below.
@@ -143,15 +149,20 @@ def get_today(
 
     Same as the 'Today' view in TickTick. Tasks are returned in slim form
     (id, projectId, title, status, priority, dueDate, tags, parentId,
-    childIds, brief) - call GetTask for the full body of a specific task.
+    childIds, brief): brief is the <brief>summary</brief> in the content, or
+    null if there is none. GetTask has the full body of a specific task.
     """
     tz = _validate_timezone(timeZone)
     return [slim_task(t) for t in _get_client().get_today_tasks(tz)]
 
 
 @op(ticktick_read)
-def get_inbox() -> ProjectDataDict:
-    """Get the Inbox project with all its tasks. The Inbox is NOT included in ListProjects."""
+def get_inbox() -> SlimProjectDataDict:
+    """Get the Inbox project with all its tasks. The Inbox is NOT included in ListProjects.
+
+    The tasks are in slim form, as in GetToday: brief is the <brief>summary</brief>
+    in the content, or null if there is none. GetTask has the content.
+    """
     return _slim_project_data(_get_client().get_inbox_with_data())
 
 
@@ -178,17 +189,20 @@ def get_project(
 @op(ticktick_read)
 def get_project_with_data(
     projectId: Annotated[str, Field(description="Project ID returned by ListProjects.")],
-) -> ProjectDataDict:
-    """Get a TickTick project with all its tasks and columns. For inbox tasks, use GetInbox."""
+) -> SlimProjectDataDict:
+    """Get a TickTick project with all its tasks and columns. For inbox tasks, use GetInbox.
+
+    The tasks are in slim form, as in GetToday: brief is the <brief>summary</brief>
+    in the content, or null if there is none. GetTask has the content.
+    """
     return _slim_project_data(_get_client().get_project_with_data(projectId))
 
 
-def _slim_project_data(data: ProjectDataDict) -> ProjectDataDict:
-    if "tasks" not in data:
-        return data
+def _slim_project_data(data: ProjectDataDict) -> SlimProjectDataDict:
     out: dict[str, Any] = dict(data)
-    out["tasks"] = [slim_task(t) for t in data.get("tasks") or []]
-    return cast(ProjectDataDict, out)
+    if "tasks" in data:
+        out["tasks"] = [slim_task(t) for t in data["tasks"] or []]
+    return cast(SlimProjectDataDict, out)
 
 
 @op(ticktick_read)

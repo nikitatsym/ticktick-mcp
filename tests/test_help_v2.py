@@ -26,6 +26,14 @@ def test_help_per_param_description_bullets() -> None:
     assert "timeZone: Required when startDate/dueDate has a time of day." in text
 
 
+@pytest.mark.parametrize("operation", ["GetToday", "GetInbox", "GetProjectWithData"])
+def test_help_of_a_list_tells_of_the_brief_and_where_the_content_is(operation: str) -> None:
+    _, _, text = _build_help("ticktick_read").partition(f"  {operation}(")
+    described, _, _ = text.partition("\n  Get")
+    assert "brief is the <brief>summary</brief>" in described
+    assert "GetTask has the" in described
+
+
 def test_help_pointer_to_schema() -> None:
     text = _build_help("ticktick_write")
     assert "operation='schema'" in text
