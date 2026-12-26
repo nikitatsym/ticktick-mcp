@@ -52,10 +52,9 @@ class TickTickClient:
         self, access_token: str | None = None, *, settings: Settings | None = None
     ) -> None:
         self._inbox_id: str | None = None
-        # Per instance under mcps-host; the env-backed singleton in the plain server.
-        self.settings = settings or get_settings()
-        # An explicit access_token overrides the settings token.
-        token = access_token or get_access_token(self.settings)
+        # An explicit access_token overrides the settings token. The settings are per instance
+        # under mcps-host, and the env-backed singleton in the plain server.
+        token = access_token or get_access_token(settings or get_settings())
         self._http = httpx.Client(
             base_url=API_BASE,
             headers={

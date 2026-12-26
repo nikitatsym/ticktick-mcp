@@ -22,8 +22,6 @@ def test_help_lists_all_read_ops() -> None:
 
 def test_help_per_param_description_bullets() -> None:
     text = _build_help("ticktick_write")
-    # CreateTask brief field has a description set
-    assert "brief: One-liner stored as <brief>summary</brief>" in text
     # CreateTask timeZone description states when the zone is required
     assert "timeZone: Required when startDate/dueDate has a time of day." in text
 

@@ -4,11 +4,6 @@ Optional parameters default to `cast(T, UNSET)` so callers can distinguish
 "omitted" from "explicit None". The cast keeps mypy strict happy — the visible
 annotation is the real type (`str | None`, `list[str]`, ...) while the runtime
 default is the sentinel that `prepare_task` strips first thing.
-
-Brief enforcement is expressed as a runtime cross-field rule (`brief` param OR
-`<brief>` tag in `content`), not as a Pydantic-required field, so the
-content-only path stays valid. The JSON Schema's `required: ["title"]` reflects
-this — the rule lives in the docstring, help bullets, and validation message.
 """
 
 from __future__ import annotations
@@ -17,6 +12,7 @@ from contextvars import ContextVar
 from importlib.metadata import version
 from typing import Annotated, Any, cast
 
+from mcp_plinth import brief_max, with_brief
 from pydantic import Field
 
 from .client import TickTickClient, TickTickError
@@ -124,7 +120,7 @@ def get_today(
 
     Same as the 'Today' view in TickTick. Tasks are returned in slim form
     (id, projectId, title, status, priority, dueDate, tags, parentId,
-    childIds) - call GetTask for the full body of a specific task.
+    childIds, brief) - call GetTask for the full body of a specific task.
     """
     tz = _validate_timezone(timeZone)
     return [slim_task(t) for t in _get_client().get_today_tasks(tz)]
@@ -188,21 +184,16 @@ def get_task(
 
 # ── Write operations ─────────────────────────────────────────────────────────
 
+# With the default `...` a parameter is required.
+_NEW_CONTENT = cast(str, ... if brief_max() else UNSET)
+
 
 @op(ticktick_write)
 def create_task(
     title: Annotated[str, Field(description="Task title.")],
     projectId: Annotated[str | None, Field(description="Target project ID. Omit to put the task in Inbox.")] = cast(str | None, UNSET),
-    content: Annotated[str | None, Field(description=(
-        "Long-form body. Must contain <brief>…</brief> if you don't pass the 'brief' parameter "
-        "(or set MCP_TICKTICK_BRIEF_MAX=0 to disable the rule entirely)."
-    ))] = cast(str | None, UNSET),
+    content: Annotated[str, with_brief("Long-form body.")] = _NEW_CONTENT,
     desc: Annotated[str | None, Field(description="Short note for checklist-style tasks (TickTick 'Notes' field).")] = cast(str | None, UNSET),
-    brief: Annotated[str | None, Field(description=(
-        "One-liner stored as <brief>summary</brief> inside content. "
-        "Required (or include <brief>…</brief> directly in content) when MCP_TICKTICK_BRIEF_MAX > 0. "
-        "Shown in slim list views."
-    ))] = cast(str | None, UNSET),
     startDate: Annotated[str | None, Field(description=(
         "YYYY-MM-DD (all-day) or YYYY-MM-DDTHH:MM[:SS] (local time). "
         "Manual offsets like '+0300' / 'Z' are rejected."
@@ -229,17 +220,15 @@ def create_task(
     repeatFlag: Annotated[str | None, Field(description="iCal RRULE, e.g. 'RRULE:FREQ=WEEKLY'.")] = cast(str | None, UNSET),
     items: Annotated[list[dict[str, Any]] | None, Field(description="Checklist sub-items, each {'title': str, 'status': 0|2}.")] = cast(list[dict[str, Any]] | None, UNSET),
 ) -> dict[str, Any]:
-    """Create a new task. Requires brief or <brief>…</brief> in content (unless MCP_TICKTICK_BRIEF_MAX=0).
+    """Create a new task.
 
     Time-of-day dates (HH:MM) require timeZone; date-only dates are all-day and need no zone.
 
     Reminders require isAllDay to be set or inferable. Triggers must match the
     mode: PT9H (all-day) vs -PT5M (timed). The wrapper validates fail-fast.
     """
-    params = dict(locals())
-    client = _get_client()
-    task = prepare_task(params, brief_max=client.settings.mcp_ticktick_brief_max)
-    result = client.create_task(task)
+    task = prepare_task(dict(locals()))
+    result = _get_client().create_task(task)
     verify_response(task, result)
     return dict(result)
 
@@ -249,16 +238,10 @@ def update_task(
     taskId: Annotated[str, Field(description="Task ID returned by GetTask / GetProjectWithData.")],
     projectId: Annotated[str, Field(description="Project ID of the task (Inbox tasks: the inbox id).")],
     title: Annotated[str | None, Field(description="New title.")] = cast(str | None, UNSET),
-    content: Annotated[str | None, Field(description=(
-        "Replacement body. If passing brief without content, the existing body is fetched "
-        "and only the <brief> tag is rewritten (your text is preserved). To clear content, "
-        "explicit-null is not supported yet — pass a single space or new content with <brief>."
-    ))] = cast(str | None, UNSET),
+    content: Annotated[str | None, with_brief(
+        "Replaces the whole body, so pass the text that stays too. null changes nothing."
+    )] = cast(str | None, UNSET),
     desc: Annotated[str | None, Field(description="Replacement 'Notes' field.")] = cast(str | None, UNSET),
-    brief: Annotated[str | None, Field(description=(
-        "Replacement one-liner. Passed alone (no content) triggers a fetch-merge: "
-        "the existing body is preserved and only <brief>…</brief> is rewritten."
-    ))] = cast(str | None, UNSET),
     startDate: Annotated[str | None, Field(description="YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]. Manual offsets rejected.")] = cast(str | None, UNSET),
     dueDate: Annotated[str | None, Field(description="YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]. Manual offsets rejected.")] = cast(str | None, UNSET),
     isAllDay: Annotated[bool | None, Field(description=(
@@ -279,33 +262,14 @@ def update_task(
 ) -> dict[str, Any]:
     """Update an existing task. Provide only the fields to change.
 
-    Passing brief without content fetches the existing task and updates only the
-    <brief> tag — your body text is preserved.
-
     When changing reminders/startDate/dueDate, isAllDay MUST be passed explicitly:
     the API silently drops it otherwise, and reminder trigger format depends on it.
 
     Time-of-day dates (HH:MM) require timeZone; date-only dates are all-day and need no zone.
     """
     _assert_live(projectId, taskId)
-    params = dict(locals())
-
-    # Brief-only update: fetch existing content so prepare_task's brief
-    # injection rewrites the tag in place instead of clobbering the body.
-    # Condition: brief was passed (non-UNSET, non-None, non-empty) AND
-    # content was not passed. brief="" is rejected later in _validate_brief.
-    if (
-        params.get("brief") is not UNSET
-        and params.get("brief") is not None
-        and params.get("brief") != ""
-        and params.get("content") is UNSET
-    ):
-        existing = _get_client().get_task(projectId, taskId)
-        params["content"] = existing.get("content") or ""
-
-    client = _get_client()
-    task = prepare_task(params, brief_max=client.settings.mcp_ticktick_brief_max, is_update=True)
-    result = client.update_task(taskId, task)
+    task = prepare_task(dict(locals()), is_update=True)
+    result = _get_client().update_task(taskId, task)
     verify_response(task, result)
     return dict(result)
 
@@ -334,7 +298,7 @@ def move_task(
 
     _assert_live(fromProjectId, taskId)
     src: dict[str, Any] = dict(_get_client().get_task(fromProjectId, taskId))
-    # Bypass prepare_task: GetTask returns wire-format dates whose offsets _normalize_date rejects, and brief validation must not block moving existing data.
+    # Bypass prepare_task: GetTask returns wire-format dates whose offsets _normalize_date rejects.
     payload = {k: src[k] for k in _TASK_API_FIELDS if src.get(k) is not None}
     payload["projectId"] = toProjectId
 

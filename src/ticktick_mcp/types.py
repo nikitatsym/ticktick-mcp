@@ -6,7 +6,7 @@ null, so the safe stance is "anything could be missing."
 
 from __future__ import annotations
 
-from typing import NotRequired, TypedDict
+from typing import NotRequired, Required, TypedDict
 
 
 class ItemDict(TypedDict, total=False):
@@ -44,7 +44,7 @@ class TaskDict(TypedDict, total=False):
 
 
 class SlimTaskDict(TypedDict, total=False):
-    """Compact task projection for list views."""
+    """Compact task projection for list views; `brief` is the summary in the content."""
     id: NotRequired[str]
     projectId: NotRequired[str]
     title: NotRequired[str]
@@ -54,6 +54,7 @@ class SlimTaskDict(TypedDict, total=False):
     tags: NotRequired[list[str]]
     parentId: NotRequired[str]
     childIds: NotRequired[list[str]]
+    brief: Required[str | None]
 
 
 class ProjectDict(TypedDict, total=False):

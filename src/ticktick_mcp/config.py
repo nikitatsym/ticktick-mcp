@@ -5,7 +5,6 @@ All env vars currently read elsewhere flow through `get_settings()`:
   TICKTICK_CLIENT_ID         — OAuth client id (was: tools.py:_get_client)
   TICKTICK_CLIENT_SECRET     — OAuth client secret (was: tools.py:_get_client)
   TICKTICK_ACCESS_TOKEN      — bearer token (was: auth.py)
-  MCP_TICKTICK_BRIEF_MAX     — brief tag length cap; 0 disables enforcement
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ class Settings(BaseSettings):
     ticktick_client_id: str = ""
     ticktick_client_secret: str = ""
     ticktick_access_token: str = ""
-    mcp_ticktick_brief_max: int = 100
 
 
 _settings: Settings | None = None

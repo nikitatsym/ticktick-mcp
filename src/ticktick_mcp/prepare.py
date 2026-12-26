@@ -12,11 +12,11 @@ from datetime import datetime
 from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from mcp_plinth import brief_of
+
 from .config import system_timezone
 from .registry import UNSET
 from .types import SlimTaskDict, TaskDict
-
-_BRIEF_RE = re.compile(r"<brief>(.*?)</brief>", re.DOTALL)
 
 _SLIM_FIELDS = {
     "id", "projectId", "title", "status", "priority",
@@ -42,64 +42,13 @@ _TASK_API_FIELDS = (
 _PROJECT_API_FIELDS = ("name", "color", "viewMode", "kind")
 
 
-# ── Brief tag ────────────────────────────────────────────────────────────────
+# ── List rows ────────────────────────────────────────────────────────────────
 
 
 def slim_task(task: TaskDict) -> SlimTaskDict:
     """Strip task to essential fields for list context."""
-    return cast(SlimTaskDict, {k: v for k, v in task.items() if k in _SLIM_FIELDS})
-
-
-def _inject_brief(brief: str, content: str | None) -> str:
-    """Insert or replace <brief> tag in content."""
-    tag = f"<brief>{brief}</brief>"
-    if content:
-        if _BRIEF_RE.search(content):
-            return _BRIEF_RE.sub(tag, content)
-        return f"{tag}\n{content}"
-    return tag
-
-
-def _validate_brief(content: str | None, brief_param: str | None = None, *, brief_max: int) -> None:
-    """Raise ValueError if the brief requirement is on and neither source carries one.
-
-    Two sources are valid: an explicit `brief` parameter OR a `<brief>…</brief>`
-    tag already inside `content`. JSON Schema lists only `title` as required;
-    this runtime check enforces the cross-field rule that the schema can't.
-
-    `brief_param=""` (empty string) is rejected here so callers don't end up
-    with a `<brief></brief>` tag silently accepted by the regex.
-    """
-    if brief_max == 0:
-        return
-
-    if brief_param is not None:
-        if brief_param == "":
-            raise ValueError(
-                "brief parameter must be non-empty; pass None to omit, or pass "
-                "content containing <brief>…</brief> to bypass the parameter path."
-            )
-        if len(brief_param) > brief_max:
-            raise ValueError(
-                f"brief too long: {len(brief_param)} chars, max {brief_max}. "
-                "Keep it to a concise one-liner."
-            )
-        return
-
-    if not content or not _BRIEF_RE.search(content):
-        raise ValueError(
-            "Pass the 'brief' parameter (one-liner stored as <brief>summary</brief>) "
-            "or include <brief>…</brief> directly in 'content'. "
-            "Disable with MCP_TICKTICK_BRIEF_MAX=0. "
-            "Call operation='help' or operation='schema' for the full spec."
-        )
-    m = _BRIEF_RE.search(content)
-    brief = m.group(1).strip() if m else ""
-    if len(brief) > brief_max:
-        raise ValueError(
-            f"<brief> too long: {len(brief)} chars, max {brief_max}. "
-            "Keep it to a concise one-liner."
-        )
+    slim = {k: v for k, v in task.items() if k in _SLIM_FIELDS}
+    return cast(SlimTaskDict, slim | {"brief": brief_of(task.get("content"))})
 
 
 # ── Timezones and dates ──────────────────────────────────────────────────────
@@ -235,34 +184,16 @@ def _coerce_bool(v: Any) -> bool:
     return bool(v)
 
 
-def prepare_task(params: dict[str, Any], *, brief_max: int, is_update: bool = False) -> dict[str, Any]:
+def prepare_task(params: dict[str, Any], *, is_update: bool = False) -> dict[str, Any]:
     """Build the validated task payload for the TickTick API.
 
-    Assembles the wire dict from `params` and validates it on the way: the
-    brief rule (capped at `brief_max` chars, 0 disables it), date normalization
-    against the `timeZone` param, isAllDay inference and its fail-fast rules,
-    priorities, and reminder triggers.
+    Assembles the wire dict from `params` and validates it on the way: date
+    normalization against the `timeZone` param, isAllDay inference and its
+    fail-fast rules, priorities, and reminder triggers.
     """
     # 1. Strip the UNSET sentinel so existing `is not None` checks below
     #    correctly see "key absent" for omitted params.
     params = {k: v for k, v in params.items() if v is not UNSET}
-
-    brief_param = params.pop("brief", None)
-
-    # Brief-only update: caller passed brief without content. Fetch existing
-    # content and let _inject_brief replace just the tag, preserving the body.
-    # The actual fetch happens in tools.py (it has the client); here we just
-    # surface enough info via the params keys for that branch to apply.
-    if brief_param is not None and brief_param != "":
-        params["content"] = _inject_brief(brief_param, params.get("content"))
-
-    content = params.get("content")
-    if is_update:
-        # Validate brief only when content is being changed OR brief was passed.
-        if content is not None or brief_param is not None:
-            _validate_brief(content, brief_param=brief_param, brief_max=brief_max)
-    else:
-        _validate_brief(content, brief_param=brief_param, brief_max=brief_max)
 
     # 2. The zone has exactly one source: the timeZone param.
     tz_name = params.get("timeZone")

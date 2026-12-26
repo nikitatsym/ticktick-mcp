@@ -7,33 +7,15 @@ GetToday computes the day boundaries in the zone the caller passes.
 from __future__ import annotations
 
 from datetime import datetime, tzinfo
-from functools import partial
 from typing import Any
 
-import httpx
 import pytest
-from api_fixtures import POST_TASK, Api, Route, install, reply
+from api_fixtures import inbox_only, install
 
 from ticktick_mcp import tools
 from ticktick_mcp.config import get_settings
 from ticktick_mcp.prepare import prepare_task
 from ticktick_mcp.server import _build_schema
-
-LIST_PROJECTS: Route = ("GET", "/open/v1/project")
-DELETE_PROBE: Route = ("DELETE", "/open/v1/project/inbox/task/probe")
-INBOX_DATA: Route = ("GET", "/open/v1/project/inbox/data")
-
-prepare = partial(prepare_task, brief_max=100)
-
-
-def inbox_only(tasks: list[dict[str, Any]]) -> Api:
-    """No projects; the inbox probe resolves to project 'inbox' holding `tasks`."""
-    return Api({
-        LIST_PROJECTS: reply(httpx.Response(200, json=[])),
-        POST_TASK: reply(httpx.Response(200, json={"id": "probe", "projectId": "inbox"})),
-        DELETE_PROBE: reply(httpx.Response(204)),
-        INBOX_DATA: reply(httpx.Response(200, json={"tasks": tasks})),
-    })
 
 
 class FrozenDatetime(datetime):
@@ -60,7 +42,7 @@ class TestNoFallback:
         """The env var may be set in the environment; it must change nothing."""
         monkeypatch.setenv("MCP_TICKTICK_TIMEZONE", "Europe/Berlin")
         with pytest.raises(ValueError) as exc:
-            prepare({"title": "T", "brief": "B", "dueDate": "2026-03-15T19:00"})
+            prepare_task({"title": "T", "dueDate": "2026-03-15T19:00"})
         msg = str(exc.value)
         assert "no timeZone" in msg
         assert "MCP_TICKTICK_TIMEZONE" not in msg
@@ -69,8 +51,8 @@ class TestNoFallback:
         assert not hasattr(get_settings(), "mcp_ticktick_timezone")
 
     def test_param_still_normalizes(self) -> None:
-        task = prepare({
-            "title": "T", "brief": "B",
+        task = prepare_task({
+            "title": "T",
             "dueDate": "2026-03-15T19:00", "timeZone": "Europe/Berlin",
         })
         assert isinstance(task, dict)
@@ -79,7 +61,7 @@ class TestNoFallback:
     def test_hint_softened(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("ticktick_mcp.prepare.system_timezone", lambda: "Europe/Berlin")
         with pytest.raises(ValueError) as exc:
-            prepare({"title": "T", "brief": "B", "dueDate": "2026-03-15T19:00"})
+            prepare_task({"title": "T", "dueDate": "2026-03-15T19:00"})
         msg = str(exc.value)
         assert "container artifact" in msg
         assert "Europe/Berlin" in msg
@@ -87,14 +69,14 @@ class TestNoFallback:
     def test_no_hint_without_system_zone(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("ticktick_mcp.prepare.system_timezone", lambda: None)
         with pytest.raises(ValueError) as exc:
-            prepare({"title": "T", "brief": "B", "dueDate": "2026-03-15T19:00"})
+            prepare_task({"title": "T", "dueDate": "2026-03-15T19:00"})
         msg = str(exc.value)
         assert "System timezone" not in msg
         assert "no timeZone" in msg
 
     def test_unknown_zone_message_has_no_tbilisi(self) -> None:
         with pytest.raises(ValueError) as exc:
-            prepare({"title": "T", "brief": "B", "timeZone": "Nope/Nope"})
+            prepare_task({"title": "T", "timeZone": "Nope/Nope"})
         msg = str(exc.value)
         assert "Unknown timezone" in msg
         assert "Tbilisi" not in msg

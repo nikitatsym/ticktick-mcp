@@ -22,7 +22,6 @@ from mcp.types import CallToolResult, TextContent
 
 from ticktick_mcp import server
 from ticktick_mcp import tools as _tools_module
-from ticktick_mcp.config import Settings
 from ticktick_mcp.registry import Group, OpFn
 from ticktick_mcp.server import _build_help, _dispatch, _to_pascal
 from ticktick_mcp.tools import ticktick_delete, ticktick_read, ticktick_write
@@ -160,21 +159,21 @@ def test_unknown_operation() -> None:
 
 def test_pydantic_bool_coercion_string_true() -> None:
     model = _create_task._params_model
-    v = model.model_validate({"title": "T", "brief": "B", "isAllDay": "true"})
+    v = model.model_validate({"title": "T", "content": "<brief>B</brief>", "isAllDay": "true"})
     assert v.isAllDay is True
 
 
 def test_pydantic_bool_coercion_string_false() -> None:
     model = _create_task._params_model
-    v = model.model_validate({"title": "T", "brief": "B", "isAllDay": "false"})
+    v = model.model_validate({"title": "T", "content": "<brief>B</brief>", "isAllDay": "false"})
     assert v.isAllDay is False
 
 
 def test_pydantic_bool_coercion_yes_no() -> None:
     model = _create_task._params_model
-    v = model.model_validate({"title": "T", "brief": "B", "isAllDay": "yes"})
+    v = model.model_validate({"title": "T", "content": "<brief>B</brief>", "isAllDay": "yes"})
     assert v.isAllDay is True
-    v2 = model.model_validate({"title": "T", "brief": "B", "isAllDay": "no"})
+    v2 = model.model_validate({"title": "T", "content": "<brief>B</brief>", "isAllDay": "no"})
     assert v2.isAllDay is False
 
 
@@ -184,7 +183,6 @@ def test_pydantic_bool_coercion_yes_no() -> None:
 @pytest.fixture()
 def mock_client() -> Iterator[MagicMock]:
     client = MagicMock()
-    client.settings = Settings(mcp_ticktick_brief_max=100)
     with patch("ticktick_mcp.tools._get_client", return_value=client):
         yield client
 
@@ -269,17 +267,11 @@ def test_create_task(mock_client: MagicMock) -> None:
         "content": "<brief>Buy milk</brief>",
     }
     result = _dispatch("CreateTask", "ticktick_write", {
-        "title": "Buy milk", "brief": "Buy milk",
+        "title": "Buy milk", "content": "<brief>Buy milk</brief>",
     })
     assert result["id"] == "new1"
     sent = mock_client.create_task.call_args[0][0]
-    assert "<brief>Buy milk</brief>" in sent["content"]
-
-
-def test_create_task_no_brief_no_content_validates(mock_client: MagicMock) -> None:
-    """Without brief param AND without content tag, _validate_brief rejects it."""
-    with pytest.raises(ToolError, match="Pass the 'brief' parameter"):
-        _dispatch("CreateTask", "ticktick_write", {"title": "T", "content": "no tag"})
+    assert sent["content"] == "<brief>Buy milk</brief>"
 
 
 def test_update_task(mock_client: MagicMock) -> None:

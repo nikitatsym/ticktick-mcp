@@ -25,12 +25,12 @@ def test_unset_is_falsy() -> None:
 def test_unset_not_in_dispatched_kwargs() -> None:
     """model.model_validate({}) → model_dump(exclude_unset=True) drops the sentinel."""
     model = _create_task._params_model
-    validated = model.model_validate({"title": "T", "brief": "B"})
+    validated = model.model_validate({"title": "T", "content": "<brief>B</brief>"})
     dumped = validated.model_dump(exclude_unset=True)
     assert "title" in dumped
-    assert "brief" in dumped
+    assert "content" in dumped
     # Every optional param defaulted to UNSET must be absent
-    for k in ("projectId", "content", "desc", "startDate", "dueDate",
+    for k in ("projectId", "desc", "startDate", "dueDate",
               "isAllDay", "priority", "tags", "timeZone", "reminders",
               "repeatFlag", "items"):
         assert k not in dumped, f"{k} leaked into dispatched kwargs"
@@ -55,8 +55,7 @@ def test_unset_not_in_help() -> None:
 
 def test_optional_params_render_with_question_mark() -> None:
     text = _build_help("ticktick_write")
-    # CreateTask has brief? content? projectId? all optional via UNSET
-    assert "brief?:" in text
+    # UpdateTask has content?, CreateTask projectId?, both optional via UNSET
     assert "content?:" in text
     assert "projectId?:" in text
 

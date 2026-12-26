@@ -1,7 +1,6 @@
 """Tests for input validation, normalization, and response verification."""
 
 import inspect
-from functools import partial
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -19,8 +18,6 @@ from ticktick_mcp.prepare import (
     verify_response,
 )
 from ticktick_mcp.registry import ROOT, Group
-
-prepare = partial(prepare_task, brief_max=100)
 
 # ── _validate_timezone ───────────────────────────────────────────────────────
 
@@ -189,18 +186,15 @@ class TestVerifyResponse:
 
 class TestPrepareTask:
     def test_create_basic(self) -> None:
-        task = prepare({"title": "Buy milk", "brief": "Buy milk"})
-        assert task["title"] == "Buy milk"
-        assert "<brief>Buy milk</brief>" in task["content"]
-        assert "brief" not in task
+        assert prepare_task({"title": "Buy milk", "content": "2 l"}) == {"title": "Buy milk", "content": "2 l"}
 
     def test_create_normalizes_date_only(self) -> None:
-        task = prepare({"title": "T", "brief": "B", "dueDate": "2026-03-20"})
+        task = prepare_task({"title": "T", "dueDate": "2026-03-20"})
         assert task["dueDate"] == "2026-03-20T00:00:00.000+0000"
 
     def test_create_normalizes_datetime_with_tz(self) -> None:
-        task = prepare({
-            "title": "T", "brief": "B",
+        task = prepare_task({
+            "title": "T",
             "dueDate": "2026-03-20T10:00:00", "timeZone": "Asia/Dubai",
         })
         assert task["dueDate"] == "2026-03-20T10:00:00.000+0400"
@@ -208,25 +202,25 @@ class TestPrepareTask:
 
     def test_create_rejects_manual_offset(self) -> None:
         with pytest.raises(ValueError, match="manual UTC offsets"):
-            prepare({
-                "title": "T", "brief": "B",
+            prepare_task({
+                "title": "T",
                 "dueDate": "2026-03-20T10:00:00+0300",
             })
 
     def test_create_validates_priority(self) -> None:
         with pytest.raises(ValueError, match="priority must be"):
-            prepare({"title": "T", "brief": "B", "priority": 2})
+            prepare_task({"title": "T", "priority": 2})
 
     def test_create_coerces_priority_str(self) -> None:
-        task = prepare({"title": "T", "brief": "B", "priority": "3"})
+        task = prepare_task({"title": "T", "priority": "3"})
         assert task["priority"] == 3
 
     def test_create_requires_title(self) -> None:
         with pytest.raises(ValueError, match="title"):
-            prepare({"brief": "B"})
+            prepare_task({"content": "C"})
 
     def test_update_basic(self) -> None:
-        task = prepare(
+        task = prepare_task(
             {"projectId": "p1", "title": "New"},
             is_update=True,
         )
@@ -235,67 +229,58 @@ class TestPrepareTask:
         assert "taskId" not in task
 
     def test_skips_none_values(self) -> None:
-        task = prepare({
-            "title": "T", "brief": "B",
+        task = prepare_task({
+            "title": "T",
             "dueDate": None, "priority": None,
         })
         assert "dueDate" not in task
         assert "priority" not in task
 
     def test_coerces_isAllDay_bool(self) -> None:
-        task = prepare({"title": "T", "brief": "B", "isAllDay": True})
+        task = prepare_task({"title": "T", "isAllDay": True})
         assert task["isAllDay"] is True
 
     def test_coerces_isAllDay_str(self) -> None:
-        task = prepare({"title": "T", "brief": "B", "isAllDay": "true"})
+        task = prepare_task({"title": "T", "isAllDay": "true"})
         assert task["isAllDay"] is True
 
     def test_coerces_isAllDay_str_false(self) -> None:
-        task = prepare({"title": "T", "brief": "B", "isAllDay": "false"})
+        task = prepare_task({"title": "T", "isAllDay": "false"})
         assert task["isAllDay"] is False
 
     def test_date_only_auto_isAllDay(self) -> None:
-        task = prepare({"title": "T", "brief": "B", "dueDate": "2026-03-20"})
+        task = prepare_task({"title": "T", "dueDate": "2026-03-20"})
         assert task["isAllDay"] is True
 
     def test_date_only_explicit_isAllDay_false(self) -> None:
-        task = prepare({
-            "title": "T", "brief": "B",
+        task = prepare_task({
+            "title": "T",
             "dueDate": "2026-03-20", "isAllDay": False,
         })
         assert task["isAllDay"] is False
 
     def test_datetime_no_auto_isAllDay(self) -> None:
-        task = prepare({
-            "title": "T", "brief": "B",
+        task = prepare_task({
+            "title": "T",
             "dueDate": "2026-03-20T10:00:00", "timeZone": "Asia/Dubai",
         })
         assert "isAllDay" not in task
 
     def test_startDate_date_only_auto_isAllDay(self) -> None:
-        task = prepare({"title": "T", "brief": "B", "startDate": "2026-03-20"})
+        task = prepare_task({"title": "T", "startDate": "2026-03-20"})
         assert task["isAllDay"] is True
 
     def test_does_not_mutate_input(self) -> None:
-        params = {"title": "T", "brief": "B", "dueDate": "2026-03-20"}
-        prepare(params)
-        assert params["dueDate"] == "2026-03-20"
-        assert "brief" in params
+        params = {"title": "T", "dueDate": "2026-03-20"}
+        prepare_task(params)
+        assert params == {"title": "T", "dueDate": "2026-03-20"}
 
     def test_datetime_no_tz_rejected(self) -> None:
         with pytest.raises(ValueError, match="no timeZone"):
-            prepare({
-                "title": "T", "brief": "B",
+            prepare_task({
+                "title": "T",
                 "dueDate": "2026-03-20T10:00:00",
             })
-
-    def test_update_no_brief_no_content_skips_validation(self) -> None:
-        """Update with neither brief nor content should not trigger brief validation."""
-        task = prepare(
-            {"projectId": "p1", "title": "New"},
-            is_update=True,
-        )
-        assert task["title"] == "New"
 
 
 # ── prepare_project ─────────────────────────────────────────────────────────

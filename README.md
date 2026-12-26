@@ -11,7 +11,7 @@ MCP client.
 - **Risk-graded meta-tools** (`ticktick_read` / `ticktick_write` / `ticktick_delete`) — agents pick a tool surface by side-effect kind
 - Pydantic param validation with `extra='forbid'` — unknown keys, missing required fields, and wrong types fail loudly
 - Per-op `operation='schema'` returning a full JSON Schema; `operation='help'` with substring search (`params={'search':'X'}`)
-- Brief enforcement: writes require a `<brief>summary</brief>` tag (or a `brief` parameter that injects it) so list views stay scannable
+- Summaries in lists: the content of a task has a `<brief>summary</brief>`, and lists show it
 - Fail-fast on the API's silent-drop trap: `isAllDay` must be passed explicitly when changing `reminders`/`startDate`/`dueDate`
 - Liveness guard on writes - UpdateTask/CompleteTask/MoveTask refuse a task that is provably in TickTick's trash (writes to trashed tasks silently vanish); completed tasks cannot be verified and pass unchecked
 - Explicit timezone contract - any operation where a zone matters takes an explicit timeZone parameter; no env or system fallback
@@ -62,7 +62,7 @@ The package can also be imported: `mcp`, `Settings`, `TickTickClient`, and `clie
 | `TICKTICK_CLIENT_ID` | Yes | — | OAuth client id from `developer.ticktick.com`. |
 | `TICKTICK_CLIENT_SECRET` | Yes | — | OAuth client secret. |
 | `TICKTICK_ACCESS_TOKEN` | Yes | — | Bearer token issued by the OAuth flow. The setup page generates this for you. |
-| `MCP_TICKTICK_BRIEF_MAX` | No | `100` | Max length of the `<brief>` tag. `0` disables enforcement entirely. |
+| `MCP_BRIEF_MAX` | No | `100` | The most characters of a [`<brief>` summary](#summaries). With `0` no content needs one. |
 
 The server checks the token at startup with one authenticated request
 (`GET /project`) and refuses to start if it is missing or rejected, printing
@@ -93,7 +93,7 @@ ticktick_read(operation="help", params={"search": "today"})                     
 ticktick_read(operation="schema", params={"op": "GetTask"})                      # full JSON Schema for one op
 ticktick_read(operation="GetTask", params={"projectId": "p1", "taskId": "t1"})   # invoke
 
-ticktick_write(operation="CreateTask", params={"title": "Buy milk", "brief": "Buy milk"})
+ticktick_write(operation="CreateTask", params={"title": "Buy milk", "content": "<brief>2 l for the cake</brief>"})
 ticktick_delete(operation="DeleteTask", params={"projectId": "p1", "taskId": "t1"})
 ```
 
@@ -105,25 +105,23 @@ result carrying its cause, with credentials and query values redacted.
 
 ## Important semantics
 
-### Brief enforcement
+### Summaries
 
-When `MCP_TICKTICK_BRIEF_MAX > 0` (the default), every `CreateTask` /
-`UpdateTask` body must carry a `<brief>one-line summary</brief>` tag. Two
-equivalent ways to satisfy it:
+`GetToday`, `GetInbox` and `GetProjectWithData` do not return the content of the
+tasks. They show the `<brief>summary</brief>` in it as `brief`, or `null` if there
+is none; `GetTask` returns the whole content. So `CreateTask` needs content with
+the tag, and `UpdateTask` needs the tag when it changes the content:
 
 ```json
-// (a) pass the brief parameter — auto-injected into content
-{"title": "Q1 plan", "brief": "Outline Q1 OKRs"}
-
-// (b) include the tag in content yourself
-{"title": "Q1 plan", "content": "<brief>Outline Q1 OKRs</brief>\nFull notes…"}
+{"title": "Q1 plan", "content": "<brief>Outline Q1 OKRs</brief>\nFull notes..."}
 ```
 
-Set `MCP_TICKTICK_BRIEF_MAX=0` to disable the requirement and the length cap.
+`UpdateTask` replaces the whole content, so to change only the summary, pass the
+rest of the text too.
 
-`UpdateTask` with `brief` alone (no `content`) preserves the existing body —
-the wrapper fetches the current task, rewrites only the `<brief>` tag, and
-sends the rest back unchanged.
+`MCP_BRIEF_MAX` limits the length of a summary. Lists cut a longer one, which a
+person has written in TickTick. With `0` no content needs a summary, but lists
+still show those that are there, cut to 100 characters.
 
 ### Timezone semantics
 

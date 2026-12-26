@@ -11,20 +11,8 @@ class TestCreateTaskSchema:
     def setup_method(self) -> None:
         self.schema = _build_schema("ticktick_write", "CreateTask")
 
-    def test_required_is_just_title(self) -> None:
-        """Brief is a runtime cross-field rule, NOT a schema-required field."""
-        assert self.schema["required"] == ["title"]
-
     def test_additional_properties_forbidden(self) -> None:
         assert self.schema["additionalProperties"] is False
-
-    def test_brief_field_present_with_description(self) -> None:
-        brief = self.schema["properties"]["brief"]
-        assert brief.get("description")
-        assert "brief" in brief["description"].lower()
-
-    def test_brief_field_optional_in_schema(self) -> None:
-        assert "brief" not in self.schema["required"]
 
     def test_timezone_field_documents_no_fallback(self) -> None:
         tz = self.schema["properties"]["timeZone"]

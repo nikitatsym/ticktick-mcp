@@ -1,179 +1,216 @@
-"""Tests for brief injection, validation, and slim task logic."""
+"""The <brief> that the content of a task must have, and what lists show of it, over MCP."""
 
-from unittest.mock import MagicMock
+import asyncio
+import importlib
+import json
+import sys
+from collections.abc import Callable
+from typing import Any
 
+import httpx
 import pytest
-
-from ticktick_mcp import tools
-from ticktick_mcp.config import Settings
-from ticktick_mcp.prepare import (
-    _inject_brief,
-    _validate_brief,
-    slim_task,
+from api_fixtures import (
+    GET_T1,
+    POST_TASK,
+    PROJECT_DATA,
+    UPDATE_T1,
+    Api,
+    echo_created,
+    inbox_only,
+    listing,
 )
-from ticktick_mcp.types import TaskDict
+from mcp.client import Client
+from mcp.types import TextContent
+
+from ticktick_mcp.client import API_BASE
+from ticktick_mcp.prepare import slim_task
+
+Call = Callable[[str, str, dict[str, Any]], tuple[bool, str]]
+Serve = Callable[[str, Api], Call]
+
+CREATE = {"title": "T"}
+UPDATE = {"taskId": "t1", "projectId": "src"}
+MISSING = "must contain a <brief>summary</brief> of at most 5 characters"
 
 
-def test_brief_limit_comes_from_the_bound_instance() -> None:
-    """Under mcps-host each instance binds its own client; its limit must apply."""
-    strict, lax = MagicMock(), MagicMock()
-    strict.settings = Settings(mcp_ticktick_brief_max=5)
-    lax.settings = Settings(mcp_ticktick_brief_max=100)
-    lax.create_task.side_effect = lambda task: {**task, "id": "n1"}
+@pytest.fixture()
+def serve(monkeypatch: pytest.MonkeyPatch) -> Serve:
+    """Imports the server anew, because its schemas tell the limit, and binds a client as a host does."""
 
-    token = tools.client_var.set(strict)
-    try:
-        with pytest.raises(ValueError, match="brief too long"):
-            tools.create_task(title="T", brief="ten chars!")
-    finally:
-        tools.client_var.reset(token)
-    strict.create_task.assert_not_called()
+    def start(limit: str, api: Api) -> Call:
+        monkeypatch.setenv("MCP_BRIEF_MAX", limit)
+        for name in [name for name in sys.modules if name.partition(".")[0] == "ticktick_mcp"]:
+            monkeypatch.delitem(sys.modules, name)
+        package = importlib.import_module("ticktick_mcp")
+        client = package.TickTickClient(settings=package.Settings(ticktick_access_token="test-token"))
+        client._http = httpx.Client(base_url=API_BASE, transport=httpx.MockTransport(api))
 
-    token = tools.client_var.set(lax)
-    try:
-        assert tools.create_task(title="T", brief="ten chars!")["id"] == "n1"
-    finally:
-        tools.client_var.reset(token)
+        async def over_mcp(group: str, operation: str, params: dict[str, Any]) -> tuple[bool, str]:
+            package.client_var.set(client)
+            async with Client(package.mcp) as session:
+                result = await session.call_tool(group, {"operation": operation, "params": params})
+            (content,) = result.content
+            assert isinstance(content, TextContent)
+            return bool(result.is_error), content.text
 
+        return lambda group, operation, params: asyncio.run(over_mcp(group, operation, params))
 
-# ── _inject_brief ─────────────────────────────────────────────────────────────
-
-
-def test_inject_brief_no_content() -> None:
-    assert _inject_brief("Buy milk", None) == "<brief>Buy milk</brief>"
+    return start
 
 
-def test_inject_brief_empty_content() -> None:
-    assert _inject_brief("Buy milk", "") == "<brief>Buy milk</brief>"
+def writable() -> Api:
+    """t1 is live in src; what is sent comes back."""
+    return Api({
+        PROJECT_DATA: listing("t1"),
+        POST_TASK: echo_created("src"),
+        UPDATE_T1: echo_created("src"),
+    })
 
 
-def test_inject_brief_prepends_to_content() -> None:
-    result = _inject_brief("Buy milk", "existing notes")
-    assert result == "<brief>Buy milk</brief>\nexisting notes"
+@pytest.mark.parametrize(("operation", "params"), [("CreateTask", CREATE), ("UpdateTask", UPDATE)])
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        ("<brief>12345</brief>\nThe rest.", None),
+        ("no tag", MISSING),
+        ("", MISSING),
+        ("<brief> </brief>", MISSING),
+        ("<brief>123456</brief>", "the <brief> has 6 characters, at most 5 are taken"),
+    ],
+)
+def test_content_needs_a_brief_within_the_limit(
+    serve: Serve, operation: str, params: dict[str, Any], content: str, why: str | None
+) -> None:
+    for limit, refused in (("5", why), ("0", None)):
+        api = writable()
+        failed, text = serve(limit, api)("ticktick_write", operation, params | {"content": content})
+        if refused:
+            assert failed
+            assert f"  - content: {refused} (got " in text
+            assert api.calls == []
+        else:
+            assert not failed, text
+            assert api.bodies[-1]["content"] == content
 
 
-def test_inject_brief_replaces_existing() -> None:
-    result = _inject_brief("New", "before <brief>Old</brief> after")
-    assert result == "before <brief>New</brief> after"
+def test_a_new_task_needs_content_only_with_a_limit(serve: Serve) -> None:
+    api = writable()
+    failed, text = serve("5", api)("ticktick_write", "CreateTask", CREATE)
+    assert failed
+    assert "  - content: Field required" in text
+    assert api.calls == []
+
+    failed, text = serve("0", api)("ticktick_write", "CreateTask", CREATE)
+    assert not failed, text
 
 
-def test_inject_brief_replaces_all_occurrences() -> None:
-    result = _inject_brief("New", "<brief>A</brief> mid <brief>B</brief>")
-    assert result == "<brief>New</brief> mid <brief>New</brief>"
+def test_null_is_no_way_around_the_content_of_a_new_task(serve: Serve) -> None:
+    api = writable()
+    failed, text = serve("5", api)("ticktick_write", "CreateTask", CREATE | {"content": None})
+    assert failed
+    assert "  - content: Input should be a valid string" in text
+    assert api.calls == []
 
 
-# ── slim_task ────────────────────────────────────────────────────────────────
-
-FULL_TASK: TaskDict = {
-    "id": "abc123",
-    "projectId": "proj1",
-    "title": "Buy groceries",
-    "status": 0,
-    "priority": 3,
-    "dueDate": "2026-03-06T00:00:00+0000",
-    "tags": ["errands"],
-    "parentId": "",
-    "childIds": [],
-    "content": "Full notes <brief>Weekly shop</brief> more text",
-    "desc": "some desc",
-    "items": [{"title": "Milk", "status": 0}],
-    "reminders": ["TRIGGER:-PT15M"],
-    "repeatFlag": "RRULE:FREQ=WEEKLY",
-    "sortOrder": -1234567890,
-    "etag": "abcdef",
-    "modifiedTime": "2026-03-05T10:00:00+0000",
-    "timeZone": "America/New_York",
-    "isAllDay": True,
-    "completedTime": "",
-    "kind": "TEXT",
-    "columnId": "col1",
-    "startDate": "2026-03-05T00:00:00+0000",
-}
+def test_an_update_of_other_fields_needs_no_content(serve: Serve) -> None:
+    api = writable()
+    failed, text = serve("5", api)("ticktick_write", "UpdateTask", UPDATE | {"title": "New"})
+    assert not failed, text
+    assert GET_T1 not in api.calls
+    assert api.bodies[-1] == {"projectId": "src", "title": "New"}
 
 
-def test_slim_keeps_only_essential_fields() -> None:
-    result = slim_task(FULL_TASK)
-    assert set(result.keys()) == {
-        "id", "projectId", "title", "status", "priority",
-        "dueDate", "tags", "parentId", "childIds",
+@pytest.mark.parametrize(
+    ("limit", "told", "required"),
+    [
+        ("5", "Include a <brief>summary</brief> of at most 5 characters, which lists show.", ["title", "content"]),
+        ("0", "Lists show the <brief>summary</brief> in it, if there is one.", ["title"]),
+    ],
+)
+def test_schema_and_help_tell_what_to_write(
+    serve: Serve, limit: str, told: str, required: list[str]
+) -> None:
+    call = serve(limit, Api({}))
+    schemas = {}
+    for operation in ("CreateTask", "UpdateTask"):
+        _, schema = call("ticktick_write", "schema", {"op": operation})
+        schemas[operation] = json.loads(schema)
+        assert schemas[operation]["properties"]["content"]["description"].endswith(told)
+        _, shown = call("ticktick_write", "help", {"search": operation})
+        (described,) = [line for line in shown.splitlines() if line.startswith("    content: ")]
+        assert described.endswith(told)
+    assert schemas["CreateTask"]["required"] == required
+    assert schemas["UpdateTask"]["required"] == ["taskId", "projectId"]
+
+
+@pytest.mark.parametrize(("limit", "longest"), [("5", 5), ("0", 100)])
+@pytest.mark.parametrize(
+    ("operation", "params"),
+    [
+        ("GetToday", {"timeZone": "UTC"}),
+        ("GetInbox", {}),
+        ("GetProjectWithData", {"projectId": "inbox"}),
+    ],
+)
+def test_lists_show_the_brief_or_null(
+    serve: Serve, operation: str, params: dict[str, Any], limit: str, longest: int
+) -> None:
+    contents = ["<brief>\nmilk\n</brief>\nThe rest.", "no tag", "<brief> </brief>", f"<brief>{'x' * 101}</brief>"]
+    due = {"dueDate": "2026-01-01T00:00:00.000+0000", "isAllDay": True}
+    tasks = [{"id": f"t{i}", "content": content} | due for i, content in enumerate(contents)]
+    tasks.append({"id": "t4"} | due)
+
+    failed, text = serve(limit, inbox_only(tasks))("ticktick_read", operation, params)
+
+    assert not failed, text
+    answer = json.loads(text)
+    rows = answer if operation == "GetToday" else answer["tasks"]
+    shown = {row["id"]: row["brief"] for row in rows}
+    assert shown == {"t0": "milk", "t1": None, "t2": None, "t3": f"{'x' * longest}...", "t4": None}
+    assert all("content" not in row for row in rows)
+
+
+def test_a_row_has_only_the_essential_fields() -> None:
+    row = slim_task({
+        "id": "abc123",
+        "projectId": "proj1",
+        "title": "Buy groceries",
+        "status": 0,
+        "priority": 3,
+        "dueDate": "2026-03-06T00:00:00+0000",
+        "tags": ["errands"],
+        "parentId": "",
+        "childIds": [],
+        "content": "Full notes <brief>Weekly shop</brief> more text",
+        "desc": "some desc",
+        "items": [{"title": "Milk", "status": 0}],
+        "reminders": ["TRIGGER:-PT15M"],
+        "repeatFlag": "RRULE:FREQ=WEEKLY",
+        "sortOrder": -1234567890,
+        "etag": "abcdef",
+        "modifiedTime": "2026-03-05T10:00:00+0000",
+        "timeZone": "America/New_York",
+        "isAllDay": True,
+        "completedTime": "",
+        "kind": "TEXT",
+        "columnId": "col1",
+        "startDate": "2026-03-05T00:00:00+0000",
+    })
+    assert row == {
+        "id": "abc123",
+        "projectId": "proj1",
+        "title": "Buy groceries",
+        "status": 0,
+        "priority": 3,
+        "dueDate": "2026-03-06T00:00:00+0000",
+        "tags": ["errands"],
+        "parentId": "",
+        "childIds": [],
+        "brief": "Weekly shop",
     }
-    assert result["id"] == "abc123"
-    assert result["title"] == "Buy groceries"
 
 
-def test_slim_no_desc_or_content() -> None:
-    result = slim_task(FULL_TASK)
-    assert "content" not in result
-    assert "desc" not in result
-    assert "brief" not in result
-
-
-def test_slim_strips_verbose_fields() -> None:
-    result = slim_task(FULL_TASK)
-    for field in ("items", "reminders", "repeatFlag", "sortOrder", "etag",
-                  "modifiedTime", "timeZone", "isAllDay", "completedTime",
-                  "kind", "columnId", "startDate"):
-        assert field not in result
-
-
-def test_slim_missing_optional_fields() -> None:
-    """Slim handles tasks that lack optional fields like tags, parentId."""
-    minimal: TaskDict = {"id": "x", "title": "Minimal", "status": 0}
-    result = slim_task(minimal)
-    assert result == {"id": "x", "title": "Minimal", "status": 0}
-
-
-# ── _validate_brief ──────────────────────────────────────────────────────────
-
-
-class TestValidateBriefContentPath:
-    """Brief validation via the content path (no `brief` parameter)."""
-
-    def test_valid_brief_in_content(self) -> None:
-        _validate_brief("<brief>Short summary</brief>\nFull body.", brief_max=200)
-
-    def test_missing_brief_tag_raises(self) -> None:
-        with pytest.raises(ValueError, match="Pass the 'brief' parameter"):
-            _validate_brief("Content without brief tag", brief_max=200)
-
-    def test_none_content_raises(self) -> None:
-        with pytest.raises(ValueError, match="Pass the 'brief' parameter"):
-            _validate_brief(None, brief_max=200)
-
-    def test_empty_content_raises(self) -> None:
-        with pytest.raises(ValueError, match="Pass the 'brief' parameter"):
-            _validate_brief("", brief_max=200)
-
-    def test_too_long_raises(self) -> None:
-        with pytest.raises(ValueError, match="too long"):
-            _validate_brief(f"<brief>{'x' * 201}</brief>", brief_max=200)
-
-    def test_at_max_length_ok(self) -> None:
-        _validate_brief(f"<brief>{'x' * 200}</brief>", brief_max=200)
-
-    def test_disabled(self) -> None:
-        _validate_brief("no brief, no problem", brief_max=0)
-        _validate_brief(None, brief_max=0)
-
-    def test_custom_max_length(self) -> None:
-        _validate_brief(f"<brief>{'x' * 50}</brief>", brief_max=50)
-        with pytest.raises(ValueError, match="too long"):
-            _validate_brief(f"<brief>{'x' * 51}</brief>", brief_max=50)
-
-
-class TestValidateBriefParamPath:
-    """Brief validation via the `brief` parameter path."""
-
-    def test_valid_param(self) -> None:
-        _validate_brief(None, brief_param="A short summary", brief_max=200)
-
-    def test_empty_param_raises(self) -> None:
-        with pytest.raises(ValueError, match="brief parameter must be non-empty"):
-            _validate_brief(None, brief_param="", brief_max=200)
-
-    def test_param_too_long_raises(self) -> None:
-        with pytest.raises(ValueError, match="brief too long"):
-            _validate_brief(None, brief_param="x" * 51, brief_max=50)
-
-    def test_disabled_skips_param_check(self) -> None:
-        _validate_brief(None, brief_param="", brief_max=0)  # empty allowed when off
+def test_a_row_leaves_out_what_the_task_does_not_have() -> None:
+    assert slim_task({"id": "x", "title": "Minimal", "status": 0}) == {
+        "id": "x", "title": "Minimal", "status": 0, "brief": None,
+    }

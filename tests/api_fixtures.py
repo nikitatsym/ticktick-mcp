@@ -17,9 +17,13 @@ PROJECT_DATA: Route = ("GET", "/open/v1/project/src/data")
 GET_T1: Route = ("GET", "/open/v1/project/src/task/t1")
 POST_TASK: Route = ("POST", "/open/v1/task")
 DELETE_T1: Route = ("DELETE", "/open/v1/project/src/task/t1")
+UPDATE_T1: Route = ("POST", "/open/v1/task/t1")
+LIST_PROJECTS: Route = ("GET", "/open/v1/project")
+DELETE_PROBE: Route = ("DELETE", "/open/v1/project/inbox/task/probe")
+INBOX_DATA: Route = ("GET", "/open/v1/project/inbox/data")
 
 # Adversarial on purpose: the manual +0400 offset and the brief-less content
-# are both rejected by prepare_task, which MoveTask must bypass.
+# are both refused by CreateTask, but must not stop MoveTask.
 SRC_TASK: dict[str, Any] = {
     "id": "t1",
     "projectId": "src",
@@ -65,6 +69,16 @@ def listing(*task_ids: str) -> Handler:
     """GET /project/src/data - only live uncompleted tasks, as TickTick serves it."""
     tasks = [{"id": tid} for tid in task_ids]
     return reply(httpx.Response(200, json={"project": {"id": "src"}, "tasks": tasks}))
+
+
+def inbox_only(tasks: list[dict[str, Any]]) -> Api:
+    """No projects; the inbox probe resolves to project 'inbox' holding `tasks`."""
+    return Api({
+        LIST_PROJECTS: reply(httpx.Response(200, json=[])),
+        POST_TASK: reply(httpx.Response(200, json={"id": "probe", "projectId": "inbox"})),
+        DELETE_PROBE: reply(httpx.Response(204)),
+        INBOX_DATA: reply(httpx.Response(200, json={"tasks": tasks})),
+    })
 
 
 def echo_created(project_id: str) -> Handler:
